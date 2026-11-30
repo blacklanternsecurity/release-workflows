@@ -50,7 +50,7 @@ jobs:
           #   A commit's author is only an email, so on such a pull request no author can be trusted
           #   to be a member; and the action records only commit authors, so the opener must be one.
           # A failed membership lookup means "not a member".
-          NAMED_BOTS=" dependabot[bot] github-actions[bot] renovate[bot] bls-signaturebot[bot] bls-release[bot] "
+          NAMED_BOTS=" dependabot[bot] github-actions[bot] renovate[bot] bls-signaturebot[bot] bls-release[bot] bls-bbot-automation[bot] "
           is_named_bot() { case "$NAMED_BOTS" in *" $1 "*) return 0 ;; esac; return 1; }
           is_member() { gh api "orgs/blacklanternsecurity/members/$1" > /dev/null 2>&1; }
 

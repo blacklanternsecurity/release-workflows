@@ -59,7 +59,7 @@ jobs:
   Nobody bypasses it.
 - A merge to `stable` runs `release.yml`, which tags the merge commit `v<version>` from `pyproject.toml`.
   It stops twice at the `release` environment, once before checking the release credentials and once
-  before publishing, and each stop needs a `bbot-leads` approval.
+  before publishing, and each stop needs a `development-leads` approval.
 
 Versions follow semantic versioning: a change to a workflow's inputs, outputs, secrets or required
 permissions that a caller must act on is a major version.

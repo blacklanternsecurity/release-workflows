@@ -37,6 +37,16 @@ def test_matrix_follows_requires_python(repo):
     assert out["maturin"] == "false"
 
 
+def test_matrix_keeps_a_minor_whose_floor_names_a_patch(repo):
+    root = repo('[project]\nname = "x"\nversion = "1.0.0"\nrequires-python = ">=3.11.5,<3.13"\n')
+    assert json.loads(outputs(run(root, "matrix"))["versions"]) == ["3.11", "3.12"]
+
+
+def test_matrix_drops_a_minor_whose_newest_patch_is_excluded(repo):
+    root = repo('[project]\nname = "x"\nversion = "1.0.0"\nrequires-python = ">=3.10,<3.11.5"\n')
+    assert json.loads(outputs(run(root, "matrix"))["versions"]) == ["3.10"]
+
+
 def test_matrix_reads_poetry_python(repo):
     root = repo('[tool.poetry]\nversion = "0.1.0"\n[tool.poetry.dependencies]\npython = "^3.11"\n')
     assert json.loads(outputs(run(root, "matrix"))["versions"])[0] == "3.11"

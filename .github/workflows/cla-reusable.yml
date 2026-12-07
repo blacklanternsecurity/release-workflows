@@ -17,8 +17,9 @@ jobs:
       (github.event.comment.body == 'recheck' ||
       contains(github.event.comment.body, 'I have read the CLA Document and I hereby sign the CLA')))
     # No permissions block: the job runs with exactly what the caller grants (pull-requests: write and statuses: write;
-    # a private repository also grants contents: read so the action can read the pull request's commits). A block here
-    # could only narrow the caller's grant, and asking for more than a caller grants fails at startup.
+    # a private repository also grants contents: read so the action can read the pull request's commits, and actions: read
+    # so the action can look up this workflow's runs once every committer has signed). A block here could only narrow the
+    # caller's grant, and asking for more than a caller grants fails at startup.
     runs-on: ubuntu-24.04
     steps:
       - name: Generate token from GitHub App

@@ -57,32 +57,39 @@ def python_spec(root):
 
 
 def stable_minors():
+    """Each released CPython minor, mapped to its newest stable patch."""
     listing = subprocess.run(
         ["uv", "python", "list", "--all-versions", "--only-downloads", "--output-format", "json"],
         check=True,
         capture_output=True,
         text=True,
     ).stdout
-    minors = set()
+    minors = {}
     for build in json.loads(listing):
         if build["implementation"] != "cpython" or build["variant"] != "default":
             continue
-        if Version(build["version"]).is_prerelease:
+        release = Version(build["version"])
+        if release.is_prerelease:
             continue
-        parts = build["version_parts"]
-        minors.add((parts["major"], parts["minor"]))
-    return sorted(minors)
+        minor = (release.major, release.minor)
+        minors[minor] = max(minors.get(minor, release), release)
+    return dict(sorted(minors.items()))
 
 
 def python_versions(root):
+    """The minors to test: those whose newest patch satisfies requires-python.
+
+    A test job installs the newest patch of its minor, so that is the version to check. Checking the bare minor would
+    read "3.11" as 3.11.0 and drop 3.11 from a project that requires ">=3.11.5".
+    """
     spec = python_spec(root)
-    versions = [f"{major}.{minor}" for major, minor in stable_minors() if f"{major}.{minor}" in spec]
+    versions = [f"{major}.{minor}" for (major, minor), newest in stable_minors().items() if newest in spec]
     if not versions:
         sys.exit(f"no released CPython satisfies {spec}")
     return versions
 
 
-def version(root):
+def manifest_version(root):
     pyproject = load(root / "pyproject.toml")
     project = pyproject.get("project", {})
     if "version" in project:
@@ -95,10 +102,22 @@ def version(root):
     if "version" in tool.get("poetry", {}):
         return tool["poetry"]["version"]
     cargo = root / tool.get("maturin", {}).get("manifest-path", "Cargo.toml")
-    found = cargo_version(cargo)
-    if found is None:
-        sys.exit(f"no static version in {root}")
-    return found
+    return cargo_version(cargo)
+
+
+def version(root):
+    """The release version: the package manifest's, or a VERSION file's for a repository without one (Docker or Go).
+
+    Where both exist they must agree, so a VERSION file can't drift from the manifest it duplicates.
+    """
+    declared = manifest_version(root)
+    path = root / "VERSION"
+    from_file = path.read_text().strip() if path.is_file() else None
+    if declared is None and from_file is None:
+        sys.exit(f"no static version in {root}: add a VERSION file or a version to the package manifest")
+    if declared is not None and from_file is not None and declared != from_file:
+        sys.exit(f"VERSION {from_file} does not match manifest version {declared}")
+    return declared if declared is not None else from_file
 
 
 def emit(**outputs):
@@ -149,7 +168,26 @@ def git_specs(table):
     return [name for name, spec in table.items() if isinstance(spec, dict) and "git" in spec]
 
 
-def git_dependencies(root):
+COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+def commit_pinned(source):
+    """A uv git source fixed to one full commit: `rev` is 40 lowercase hex, with no branch or tag."""
+    return isinstance(source, dict) and "git" in source and bool(COMMIT.fullmatch(str(source.get("rev", "")))) and not ({"branch", "tag"} & source.keys())
+
+
+def builds_package(root):
+    """True when the project builds a distribution. uv's rule: tool.uv.package wins when set, otherwise a
+    [build-system] table means a package.
+
+    A built wheel or sdist keeps only the dependency's name: tool.uv.sources is uv-only, so pip would resolve a
+    commit-pinned git dependency from a registry by name instead."""
+    pyproject = load(root / "pyproject.toml")
+    uv = pyproject.get("tool", {}).get("uv", {})
+    return uv.get("package", "build-system" in pyproject) is not False
+
+
+def git_dependencies(root, allow_commit_pinned=False):
     pyproject = load(root / "pyproject.toml")
     project = pyproject.get("project", {})
     found = [d for d in project.get("dependencies", []) if unreleased(d)]
@@ -158,6 +196,8 @@ def git_dependencies(root):
     tool = pyproject.get("tool", {})
     for name, source in tool.get("uv", {}).get("sources", {}).items():
         sources = source if isinstance(source, list) else [source]
+        if allow_commit_pinned and all(commit_pinned(s) for s in sources):
+            continue
         if any(isinstance(s, dict) and ("git" in s or "url" in s) for s in sources):
             found.append(name)
     for table in ("dependencies", "dev-dependencies"):
@@ -188,7 +228,11 @@ def cmd_release(args):
         for field, value in chart_fields(chart).items():
             if value != declared:
                 sys.exit(f"{chart} {field} {value} does not match manifest version {declared}")
-    pinned = git_dependencies(args.root)
+    if args.allow_commit_pinned_git and builds_package(args.root):
+        sys.exit(
+            "--allow-commit-pinned-git is for projects that publish no Python package: a built distribution keeps only the dependency's name, so installers resolve it from a registry, not the pinned commit"
+        )
+    pinned = git_dependencies(args.root, args.allow_commit_pinned_git)
     if pinned:
         sys.exit(f"stable must pin released versions, not git or URL sources: {', '.join(pinned)}")
     pypi, crate = package_names(args.root)
@@ -228,7 +272,13 @@ def main():
     parser.add_argument("--root", type=Path, default=Path("."))
     sub = parser.add_subparsers(required=True)
     sub.add_parser("matrix").set_defaults(func=cmd_matrix)
-    sub.add_parser("release").set_defaults(func=cmd_release)
+    release = sub.add_parser("release")
+    release.add_argument(
+        "--allow-commit-pinned-git",
+        action="store_true",
+        help="accept a uv git source pinned to a full 40-character commit (rev), never a branch, tag or short rev; only for a project that builds no Python package",
+    )
+    release.set_defaults(func=cmd_release)
     notes = sub.add_parser("notes")
     notes.add_argument("changelog", type=Path)
     notes.add_argument("version")

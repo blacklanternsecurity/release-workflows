@@ -12,6 +12,22 @@ on:
           must come through a merged pull request.
         type: string
         default: ""
+      provenance-baseline:
+        description: >-
+          Cut-over only: full SHA of a reviewed commit on stable's first-parent line. Provenance is
+          checked from it instead of the latest release tag, for a repository whose history since
+          its last hand-made release holds direct pushes made before it joined the flow. Each
+          exempted commit is printed as a warning; once a release tag is newer, it has no effect.
+          Remove it after the first release.
+        type: string
+        default: ""
+      allow-commit-pinned-git:
+        description: >-
+          Accept a uv git source pinned to a full 40-character commit (rev), for a private dependency
+          with no registry release, in a project that publishes no Python package (a built wheel keeps only the
+          dependency's name). Branches, tags, short revs and URL sources are still refused.
+        type: boolean
+        default: false
       check-script:
         description: Repository script and arguments, run with the tag appended, for versions stated outside the manifest
         type: string
@@ -76,7 +92,11 @@ jobs:
       - id: manifest
         env:
           ROOT: ${{ inputs.working-directory }}
-        run: uv run --no-project --with packaging --with pyyaml python .shared/scripts/manifest.py --root "$ROOT" release
+          ALLOW_COMMIT_PINNED_GIT: ${{ inputs.allow-commit-pinned-git }}
+        run: |
+          flags=()
+          [ "$ALLOW_COMMIT_PINNED_GIT" = true ] && flags+=(--allow-commit-pinned-git)
+          uv run --no-project --with packaging --with pyyaml python .shared/scripts/manifest.py --root "$ROOT" release "${flags[@]}"
       - if: inputs.check-script != ''
         env:
           SCRIPT: ${{ inputs.check-script }}
@@ -126,9 +146,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ROOT: ${{ inputs.working-directory }}
           ALLOW: ${{ inputs.direct-push-paths }}
+          BASELINE: ${{ inputs.provenance-baseline }}
         run: |
           read -ra allow <<<"$ALLOW"
-          python3 .shared/scripts/provenance.py --root "$ROOT" --repo "$GITHUB_REPOSITORY" --allow "${allow[@]}"
+          python3 .shared/scripts/provenance.py --root "$ROOT" --repo "$GITHUB_REPOSITORY" --allow "${allow[@]}" --baseline "$BASELINE"
       # GitHub auto-creates a missing environment unprotected; Team-plan private repos can't have reviewers.
       - if: steps.new.outputs.release == 'true'
         env:

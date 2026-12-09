@@ -9,11 +9,11 @@ same release controls as the projects it publishes.
 | `python-tests.yml`, `python-versions.yml`, `rust-tests.yml` | Test matrices |
 | `dev-security.yml` | Dependency review and workflow lint (`actionlint`, `zizmor`), the security checks `dev` requires |
 | `stable-guard.yml` | Checks a pull request into `stable` is release-ready: a MAJOR.MINOR.PATCH version, matching chart versions, no git dependencies |
-| `release-check.yml` | Runs on `stable` only: reads the version, refuses a partly published release, checks merged-PR provenance and that the `release` environment is protected |
+| `release-check.yml` | Runs on `stable` only: reads the version, refuses a partly published release, checks merged-PR provenance and that the `release` environment is protected. The version comes from the package manifest (`pyproject.toml`, `Cargo.toml`), or from a `VERSION` file at the repository root in a repository without one, such as a Go or Docker-only repository; where both exist they must agree |
 | `maturin-wheels.yml`, `crates.yml`, `docker.yml` | Build and publish artifacts |
 | `docker-dev.yml` | `dev` channel images on GHCR (not releases) |
 | `publish.yml` | Creates the tag and GitHub release with the release App, after everything is published |
-| `cla-reusable.yml` | CLA check. The agreement and signatures live in [`CLA`](https://github.com/blacklanternsecurity/CLA) |
+| `cla-reusable.yml` | CLA check. The agreement and signatures live in [`CLA`](https://github.com/blacklanternsecurity/CLA), signatures on its bot-only `signatures` branch. On a pull request opened by a member or named bot, other members and named bots are exempt; on one opened by anyone else, the opener and every commit author must sign, members included. Fails, for a maintainer to handle, a pull request with more than 100 commits, one whose commits can't all be read, one with a commit whose author has no GitHub login, or one whose outside opener has no commit in it |
 
 ## Using a workflow
 
@@ -30,9 +30,10 @@ jobs:
 Use the SHA of a `v*` tag of this repository, never a branch. Tags here are created only by the release
 App and can't be moved or deleted, so a version comment always matches its SHA.
 
-`release-check.yml` and `publish.yml` read the release App key in jobs that run in the caller's `release`
-environment. A reusable workflow gets an environment secret only when the caller passes it, so map it by
-name as above, alongside any other secrets such as `registry-token`. The caller's own job can't read the
+`release-check.yml` and `publish.yml` read the release App key, and `docker.yml` reads `DOCKER_USERNAME` and
+`DOCKER_TOKEN`, in jobs that run in the caller's `release` environment. A reusable workflow gets an
+environment secret only when the caller passes it, so map each by name as above, alongside any other secrets
+such as `registry-token`. The caller's own job can't read the
 value; GitHub supplies it inside the environment.
 
 Call `dev-security.yml` from a workflow that runs on `pull_request`, with a job named `dev-security`, so the
@@ -50,6 +51,14 @@ jobs:
     uses: blacklanternsecurity/release-workflows/.github/workflows/dev-security.yml@<full sha of the tag> # v1.1.0
 ```
 
+`release-check.yml` refuses a release if any commit on `stable` since the latest `v*` tag didn't arrive through a
+pull request merged into `stable`. A repository joining the flow whose history since its last hand-made release
+holds direct pushes can pass `provenance-baseline: <full sha>`: a reviewed commit on `stable`'s first-parent line
+(usually the tip of `stable` when the cut-over PR is opened). Provenance is then checked from that commit; every
+commit it exempts is printed as a warning for the approving lead, and once a release tag is newer than it, the
+input has no effect. It is a cut-over exception recorded in the publishing policy: remove it after the first
+release.
+
 ## How changes land
 
 - `dev`: pull request, required tests and security checks (CodeQL, dependency review, `actionlint`,
@@ -58,7 +67,7 @@ jobs:
   Nobody bypasses it.
 - A merge to `stable` runs `release.yml`, which tags the merge commit `v<version>` from `pyproject.toml`.
   It stops twice at the `release` environment, once before checking the release credentials and once
-  before publishing, and each stop needs a `bbot-leads` approval.
+  before publishing, and each stop needs a `development-leads` approval.
 
 Versions follow semantic versioning: a change to a workflow's inputs, outputs, secrets or required
 permissions that a caller must act on is a major version.

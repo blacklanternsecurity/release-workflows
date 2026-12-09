@@ -102,6 +102,9 @@ jobs:
         run: '"./$SCRIPT"'
       - env:
           SYNC_ARGS: ${{ inputs.uv-sync-args }}
+          # Download the newest patch of the minor, the version manifest.py checks, never the runner's own
+          # interpreter (ubuntu-24.04 ships 3.12.3). The --no-sync steps below reuse this venv.
+          UV_PYTHON_PREFERENCE: only-managed
         run: |
           read -ra args <<<"$SYNC_ARGS"
           uv sync "${args[@]}"

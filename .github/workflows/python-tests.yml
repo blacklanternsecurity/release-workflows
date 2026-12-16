@@ -27,7 +27,7 @@ on:
         type: string
         default: "[]"
       coverage:
-        description: Upload cov.xml to Codecov with the CODECOV_TOKEN secret
+        description: Upload cov.xml to Codecov (tokenless)
         type: boolean
         default: false
       artifacts:
@@ -42,8 +42,6 @@ on:
         type: boolean
         default: false
     secrets:
-      CODECOV_TOKEN:
-        required: false
       BBOT_IO_API_KEY:
         required: false
     outputs:
@@ -137,7 +135,6 @@ jobs:
       - if: inputs.coverage
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
           files: ${{ inputs.working-directory }}/cov.xml
           fail_ci_if_error: false
       - if: always() && inputs.artifacts != ''

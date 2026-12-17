@@ -27,7 +27,7 @@ on:
         type: string
         default: "[]"
       coverage:
-        description: Upload cov.xml to Codecov (tokenless)
+        description: Upload cov.xml to Codecov by OIDC from an isolated job (no checkout, no project code); skipped on fork pull requests
         type: boolean
         default: false
       artifacts:
@@ -42,6 +42,9 @@ on:
         type: boolean
         default: false
     secrets:
+      CODECOV_TOKEN:
+        description: Unused (uploads use OIDC); still declared so callers that pass it keep working during the transition
+        required: false
       BBOT_IO_API_KEY:
         required: false
     outputs:
@@ -132,11 +135,15 @@ jobs:
               env["GITHUB_TOKEN"] = token
           os.execvpe(sys.argv[1], sys.argv[1:], env)
           PY
+      # The test leg only saves cov.xml; the codecov job below uploads it, so no step that runs the
+      # project's code ever holds the id-token permission.
       - if: inputs.coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          files: ${{ inputs.working-directory }}/cov.xml
-          fail_ci_if_error: false
+          name: coverage-${{ matrix.python-version }}
+          path: ${{ inputs.working-directory }}/cov.xml
+          if-no-files-found: ignore
+          retention-days: 1
       - if: always() && inputs.artifacts != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -147,6 +154,33 @@ jobs:
         env:
           SCRIPT: ${{ inputs.teardown-script }}
         run: '"./$SCRIPT"'
+
+  # Isolated upload: only this job holds id-token write. It checks out nothing and runs no project code:
+  # it downloads the cov.xml artifacts and hands them to codecov-action with use_oidc (no stored token).
+  # Fork pull requests are skipped: they get no OIDC token, and tokenless uploads are refused (Required).
+  codecov:
+    if: inputs.coverage && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: coverage
+      - id: files
+        run: |
+          files=$(find coverage -name cov.xml | sort | paste -sd, -)
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+      - if: steps.files.outputs.files != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          files: ${{ steps.files.outputs.files }}
+          disable_search: true
+          fail_ci_if_error: false
 
   passed:
     if: always()

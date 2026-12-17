@@ -178,6 +178,9 @@ jobs:
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: true
+          # Pinned Codecov CLI: this job holds id-token write, so it never runs "latest". Dependabot does not
+          # bump this input; update it by hand after checking the release's signature and changelog.
+          version: v11.3.2
           files: ${{ steps.files.outputs.files }}
           disable_search: true
           fail_ci_if_error: false

@@ -23,21 +23,31 @@ case "$2" in
     [ "$MEMBERS" = FAIL ] && exit 1
     case " $MEMBERS " in *" ${2##*/} "*) exit 0 ;; esac
     exit 1 ;;
-  repos/o/r/pulls/7) printf '{"user":{"login":"%s"},"commits":%s}\\n' "$OPENER" "$N_COMMITS" ;;
-  repos/o/r/pulls/7/commits*) [ -n "$COMMITS_FAIL" ] && { echo "HTTP 502" >&2; exit 1; }; cat "$COMMITS_FILE" ;;
+  repos/o/r/pulls/7) printf '{"user":{"login":"%s"},"commits":%s,"base":{"sha":"b0"},"head":{"sha":"h0"}}\\n' "$OPENER" "$N_COMMITS" ;;
+  repos/o/r/pulls/7/commits*) [ -n "$COMMITS_FAIL" ] && { echo "HTTP 502" >&2; exit 1; }; echo "pulls" >> "$CALLS"; cat "$COMMITS_FILE" ;;
+  repos/o/r/compare/b0...h0*) [ -n "$COMMITS_FAIL" ] && { echo "HTTP 502" >&2; exit 1; }; echo "compare" >> "$CALLS"; cat "$COMMITS_FILE" ;;
+  repos/blacklanternsecurity/CLA/contents/signatures/version1/cla.json*)
+    [ -n "$SIGS_FAIL" ] && { echo "HTTP 404" >&2; exit 1; }
+    printf '%s' "$SIGNED" | jq -R 'split(" ") | map(select(. != "") | {name: "x", id: tonumber})' \\
+      | jq -c '{signedContributors: .}' | base64 | tr -d '\\n'; echo ;;
   *) echo "unexpected: gh $*" >&2; exit 2 ;;
 esac
 """
 
 
-def run_step(tmp_path, opener, members, commits, n_commits=None, commits_fail=False):
+def uid(login):
+    """A stable fake GitHub user id per login; "null" stays null, as for a commit with no account."""
+    return "null" if login == "null" else str(1000 + sum(map(ord, login)))
+
+
+def run_step(tmp_path, opener, members, commits, n_commits=None, commits_fail=False, signed=(), sigs_fail=False):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     gh = bin_dir / "gh"
     gh.write_text(GH_STUB)
     gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
     commits_file = tmp_path / "commits.tsv"
-    commits_file.write_text("".join(c + "\n" for c in commits))
+    commits_file.write_text("".join(f"{c} {uid(c)}\n" for c in commits))
     output = tmp_path / "out"
     env = {
         **os.environ,
@@ -52,6 +62,9 @@ def run_step(tmp_path, opener, members, commits, n_commits=None, commits_fail=Fa
         "N_COMMITS": str(len(commits) if n_commits is None else n_commits),
         "COMMITS_FILE": str(commits_file),
         "COMMITS_FAIL": "1" if commits_fail else "",
+        "SIGNED": " ".join(uid(x) for x in signed),
+        "SIGS_FAIL": "1" if sigs_fail else "",
+        "CALLS": str(tmp_path / "calls"),
     }
     result = subprocess.run(["bash", "-c", STEP], cwd=tmp_path, env=env, capture_output=True, text=True)
     outputs = dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
@@ -78,15 +91,78 @@ CASES = [
 def test_exemption(tmp_path, name, opener, members, commits, all_exempt, allowlist, required):
     result, outputs, got_required = run_step(tmp_path, opener, members, commits)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert outputs == {"all_exempt": all_exempt, "allowlist": allowlist}
+    assert outputs == {"all_exempt": all_exempt, "presigned": "false", "allowlist": allowlist, "head_sha": "h0"}
     assert got_required == required
 
 
-def test_more_than_100_commits_fails(tmp_path):
-    result, outputs, _ = run_step(tmp_path, "m1", "m1", ["m1"], n_commits=346)
+# Over 100 commits (RCA bbot#3734, P1 + P4): every commit is read, and every author who must sign is checked
+# against the signature file by user id, because the CLA action itself reads only the first 100.
+
+
+def release(n, late_author):
+    """A dev -> stable release pull request: n commits by members, the last (past commit 100) by late_author."""
+    commits = ["m1"] * n
+    commits[-1] = late_author
+    return commits
+
+
+@pytest.mark.parametrize("n", [101, 251])
+def test_release_by_members_over_100_is_exempt(tmp_path, n):
+    result, outputs, required = run_step(tmp_path, "m1", "m1 m2", release(n, "m2"))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert outputs["all_exempt"] == "true" and outputs["presigned"] == "false"
+    assert required == []
+
+
+@pytest.mark.parametrize("n", [101, 251])
+def test_unsigned_author_past_100_fails_on_the_author(tmp_path, n):
+    result, outputs, _ = run_step(tmp_path, "m1", "m1", release(n, "ext"), signed=["other"])
     assert result.returncode != 0
-    assert "only the first 100" in result.stdout
+    assert "these authors can't sign here: ext." in result.stdout
+    assert f"has {n} commits" in result.stdout
     assert outputs == {}
+
+
+@pytest.mark.parametrize("n", [101, 251])
+def test_signed_author_past_100_passes(tmp_path, n):
+    result, outputs, required = run_step(tmp_path, "m1", "m1", release(n, "ext"), signed=["ext"])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert outputs["presigned"] == "true" and outputs["all_exempt"] == "false"
+    assert required == ["ext"]
+
+
+def test_only_unsigned_authors_are_named(tmp_path):
+    commits = release(120, "ext")
+    commits[10] = "ext2"
+    result, _, _ = run_step(tmp_path, "m1", "m1", commits, signed=["ext2"])
+    assert result.returncode != 0
+    assert "can't sign here: ext." in result.stdout
+
+
+def test_signature_check_is_by_id_not_login(tmp_path):
+    # A login whose id is not on file has not signed, even if another account once used that name.
+    result, _, _ = run_step(tmp_path, "m1", "m1", release(101, "ext"), signed=["ext-renamed"])
+    assert result.returncode != 0
+
+
+def test_unreadable_signatures_fail(tmp_path):
+    result, outputs, _ = run_step(tmp_path, "m1", "m1", release(101, "ext"), sigs_fail=True)
+    assert result.returncode != 0
+    assert outputs == {}
+
+
+def test_100_or_fewer_leaves_signing_to_the_action(tmp_path):
+    # The signature file is not read at 100 commits: the action handles signing, as before.
+    result, outputs, required = run_step(tmp_path, "m1", "m1", release(100, "ext"), sigs_fail=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert outputs["presigned"] == "false" and outputs["all_exempt"] == "false"
+    assert required == ["ext"]
+
+
+@pytest.mark.parametrize("n,endpoint", [(250, "pulls"), (251, "compare")])
+def test_commits_endpoint_by_size(tmp_path, n, endpoint):
+    run_step(tmp_path, "m1", "m1", ["m1"] * n)
+    assert (tmp_path / "calls").read_text().split() == [endpoint]
 
 
 def test_bracketed_login_is_not_a_glob(tmp_path):

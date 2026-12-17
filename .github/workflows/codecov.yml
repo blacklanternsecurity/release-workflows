@@ -1,0 +1,53 @@
+name: Codecov upload
+# Uploads the coverage-* artifacts that python-tests.yml saves (coverage: true) to Codecov by OIDC, with no
+# stored token. Call it as its own job, after the tests, so only that job holds id-token write:
+#
+#   codecov:
+#     needs: python
+#     if: ${{ !cancelled() }}
+#     permissions:
+#       contents: read
+#       id-token: write
+#     uses: blacklanternsecurity/release-workflows/.github/workflows/codecov.yml@<sha> # v2.0.0
+#
+# The job checks out the repository's files only (so Codecov can map cov.xml paths) and executes nothing
+# from them. Fork pull requests skip the upload: they get no OIDC token.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: coverage
+      - id: files
+        run: |
+          files=$(find coverage -name cov.xml | sort | paste -sd, -)
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+      - if: steps.files.outputs.files != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          # Pinned Codecov CLI: this job holds id-token write, so it never runs "latest". Dependabot does not
+          # bump this input; update it by hand after checking the release's signature and changelog.
+          version: v11.3.2
+          files: ${{ steps.files.outputs.files }}
+          disable_search: true
+          # No CLI plugins (gcov, pycoverage) run over the checkout: the files above are the whole upload.
+          plugins: noop
+          # No CLI telemetry: it would send the repository slug, branch and SHA on every run, private repos included.
+          disable_telem: true
+          fail_ci_if_error: false

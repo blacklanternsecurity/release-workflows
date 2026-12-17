@@ -7,6 +7,7 @@ same release controls as the projects it publishes.
 | Workflow | Purpose |
 |---|---|
 | `python-tests.yml`, `python-versions.yml`, `rust-tests.yml` | Test matrices |
+| `codecov.yml` | Uploads the coverage `python-tests.yml` saves to Codecov by OIDC, no stored token, from its own job |
 | `dev-security.yml` | Dependency review and workflow lint (`actionlint`, `zizmor`), the security checks `dev` requires |
 | `stable-guard.yml` | Checks a pull request into `stable` is release-ready: a MAJOR.MINOR.PATCH version, matching chart versions, no git dependencies |
 | `release-check.yml` | Runs on `stable` only: reads the version, refuses a partly published release, checks merged-PR provenance and that the `release` environment is protected. The version comes from the package manifest (`pyproject.toml`, `Cargo.toml`), or from a `VERSION` file at the repository root in a repository without one, such as a Go or Docker-only repository; where both exist they must agree |
@@ -49,6 +50,27 @@ permissions:
 jobs:
   dev-security:
     uses: blacklanternsecurity/release-workflows/.github/workflows/dev-security.yml@<full sha of the tag> # v1.1.0
+```
+
+For coverage, pass `coverage: true` to `python-tests.yml`, which saves each leg's `cov.xml` as an artifact, and
+call `codecov.yml` as a second job. Only that job holds `id-token: write`: it uploads by OIDC with no stored
+token, runs no project code, and skips fork pull requests. `!cancelled()` keeps the passing legs' coverage when
+one leg fails:
+
+```yaml
+jobs:
+  python:
+    uses: blacklanternsecurity/release-workflows/.github/workflows/python-tests.yml@<full sha of the tag> # v2.0.0
+    with:
+      coverage: true
+
+  codecov:
+    needs: python
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: blacklanternsecurity/release-workflows/.github/workflows/codecov.yml@<full sha of the tag> # v2.0.0
 ```
 
 `release-check.yml` refuses a release if any commit on `stable` since the latest `v*` tag didn't arrive through a

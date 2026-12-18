@@ -55,9 +55,23 @@ jobs:
 For coverage, pass `coverage: true` to `python-tests.yml`, which saves each leg's `cov.xml` as an artifact, and
 call `codecov.yml` as a second job. Only that job holds `id-token: write`: it uploads by OIDC with no stored
 token, runs no project code, and skips fork pull requests. `!cancelled()` keeps the passing legs' coverage when
-one leg fails:
+one leg fails.
+
+Put these two jobs in a workflow that no other workflow calls, such as `coverage.yml` below. GitHub checks
+permissions down the whole call chain when a run starts: if `publish.yml` (or any other workflow) called the
+workflow holding the `codecov` job, its calling job would have to grant `id-token: write` too, and without it
+every run of that caller fails to start. Keep the tests job your `publish.yml` calls free of the `codecov` job:
 
 ```yaml
+# .github/workflows/coverage.yml: called by nothing else
+on:
+  pull_request:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: read
+
 jobs:
   python:
     uses: blacklanternsecurity/release-workflows/.github/workflows/python-tests.yml@<full sha of the tag> # v2.0.0

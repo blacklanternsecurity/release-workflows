@@ -57,26 +57,33 @@ def python_spec(root):
 
 
 def stable_minors():
+    """Each released CPython minor, mapped to its newest stable patch."""
     listing = subprocess.run(
         ["uv", "python", "list", "--all-versions", "--only-downloads", "--output-format", "json"],
         check=True,
         capture_output=True,
         text=True,
     ).stdout
-    minors = set()
+    minors = {}
     for build in json.loads(listing):
         if build["implementation"] != "cpython" or build["variant"] != "default":
             continue
-        if Version(build["version"]).is_prerelease:
+        release = Version(build["version"])
+        if release.is_prerelease:
             continue
-        parts = build["version_parts"]
-        minors.add((parts["major"], parts["minor"]))
-    return sorted(minors)
+        minor = (release.major, release.minor)
+        minors[minor] = max(minors.get(minor, release), release)
+    return dict(sorted(minors.items()))
 
 
 def python_versions(root):
+    """The minors to test: those whose newest patch satisfies requires-python.
+
+    A test job installs the newest patch of its minor, so that is the version to check. Checking the bare minor would
+    read "3.11" as 3.11.0 and drop 3.11 from a project that requires ">=3.11.5".
+    """
     spec = python_spec(root)
-    versions = [f"{major}.{minor}" for major, minor in stable_minors() if f"{major}.{minor}" in spec]
+    versions = [f"{major}.{minor}" for (major, minor), newest in stable_minors().items() if newest in spec]
     if not versions:
         sys.exit(f"no released CPython satisfies {spec}")
     return versions

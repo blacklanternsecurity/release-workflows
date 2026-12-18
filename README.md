@@ -51,6 +51,14 @@ jobs:
     uses: blacklanternsecurity/release-workflows/.github/workflows/dev-security.yml@<full sha of the tag> # v1.1.0
 ```
 
+`release-check.yml` refuses a release if any commit on `stable` since the latest `v*` tag didn't arrive through a
+pull request merged into `stable`. A repository joining the flow whose history since its last hand-made release
+holds direct pushes can pass `provenance-baseline: <full sha>`: a reviewed commit on `stable`'s first-parent line
+(usually the tip of `stable` when the cut-over PR is opened). Provenance is then checked from that commit; every
+commit it exempts is printed as a warning for the approving lead, and once a release tag is newer than it, the
+input has no effect. It is a cut-over exception recorded in the publishing policy: remove it after the first
+release.
+
 ## How changes land
 
 - `dev`: pull request, required tests and security checks (CodeQL, dependency review, `actionlint`,
@@ -59,7 +67,7 @@ jobs:
   Nobody bypasses it.
 - A merge to `stable` runs `release.yml`, which tags the merge commit `v<version>` from `pyproject.toml`.
   It stops twice at the `release` environment, once before checking the release credentials and once
-  before publishing, and each stop needs a `bbot-leads` approval.
+  before publishing, and each stop needs a `development-leads` approval.
 
 Versions follow semantic versioning: a change to a workflow's inputs, outputs, secrets or required
 permissions that a caller must act on is a major version.

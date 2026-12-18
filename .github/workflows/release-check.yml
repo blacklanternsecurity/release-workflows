@@ -12,6 +12,15 @@ on:
           must come through a merged pull request.
         type: string
         default: ""
+      provenance-baseline:
+        description: >-
+          Cut-over only: full SHA of a reviewed commit on stable's first-parent line. Provenance is
+          checked from it instead of the latest release tag, for a repository whose history since
+          its last hand-made release holds direct pushes made before it joined the flow. Each
+          exempted commit is printed as a warning; once a release tag is newer, it has no effect.
+          Remove it after the first release.
+        type: string
+        default: ""
       allow-commit-pinned-git:
         description: >-
           Accept a uv git source pinned to a full 40-character commit (rev), for a private dependency
@@ -137,9 +146,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ROOT: ${{ inputs.working-directory }}
           ALLOW: ${{ inputs.direct-push-paths }}
+          BASELINE: ${{ inputs.provenance-baseline }}
         run: |
           read -ra allow <<<"$ALLOW"
-          python3 .shared/scripts/provenance.py --root "$ROOT" --repo "$GITHUB_REPOSITORY" --allow "${allow[@]}"
+          python3 .shared/scripts/provenance.py --root "$ROOT" --repo "$GITHUB_REPOSITORY" --allow "${allow[@]}" --baseline "$BASELINE"
       # GitHub auto-creates a missing environment unprotected; Team-plan private repos can't have reviewers.
       - if: steps.new.outputs.release == 'true'
         env:

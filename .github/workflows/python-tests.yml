@@ -27,7 +27,7 @@ on:
         type: string
         default: "[]"
       coverage:
-        description: Upload cov.xml to Codecov with the CODECOV_TOKEN secret
+        description: Save each leg's cov.xml as a coverage-<python> artifact; upload them with codecov.yml in a separate job (see README)
         type: boolean
         default: false
       artifacts:
@@ -43,6 +43,7 @@ on:
         default: false
     secrets:
       CODECOV_TOKEN:
+        description: Unused (codecov.yml uploads by OIDC); still declared so callers that pass it keep working during the transition
         required: false
       BBOT_IO_API_KEY:
         required: false
@@ -134,12 +135,15 @@ jobs:
               env["GITHUB_TOKEN"] = token
           os.execvpe(sys.argv[1], sys.argv[1:], env)
           PY
+      # The test leg only saves cov.xml; codecov.yml, called as a separate job, uploads it, so no step that
+      # runs the project's code ever holds the id-token permission.
       - if: inputs.coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ${{ inputs.working-directory }}/cov.xml
-          fail_ci_if_error: false
+          name: coverage-${{ matrix.python-version }}
+          path: ${{ inputs.working-directory }}/cov.xml
+          if-no-files-found: ignore
+          retention-days: 1
       - if: always() && inputs.artifacts != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
